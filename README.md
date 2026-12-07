@@ -25,7 +25,8 @@ consumer.
   compatible with the kernel module. Runs over a tun device it creates, or over
   a tun fd supplied by the embedder (e.g. Android's `VpnService`).
 - **Windows backend**: drives ovpn-dco-win in multi-peer mode, with several
-  UDP sockets per adapter.
+  UDP sockets per adapter. It opens a free ovpn-dco adapter or the one named,
+  as OpenVPN's `--dev-node` does.
 - Point-to-point and multi-peer modes, asymmetric peer-ids, UDP and TCP
   transports, IPv4 and IPv6.
 - Event-driven API that plugs into any `poll`/`epoll` loop, or a
@@ -68,6 +69,12 @@ reaches its networks through `ldco_route_add()` (a driver iroute). Peers live
 on owned UDP sockets only. The driver refuses an rx peer-id that another peer
 on the adapter already has, so two servers that push the same peer-id cannot
 both be pulled yet. `include/libdco.h` lists what else differs.
+
+`ldco_new()` does not create a Windows adapter: it opens an existing ovpn-dco
+adapter, the one its `ifname` names (friendly name or GUID) or, given NULL,
+the first one no other process holds. It fails with `EBUSY` when the adapters
+are all in use and `ENODEV` when there are none. `ldco_get_ifname()` and
+`ldco_get_ifindex()` report the adapter opened, on every backend.
 
 ## Event loop
 
@@ -152,8 +159,9 @@ transport sockets (`tests/test_sockets.c`) on the userspace backend without a
 tun device, so they need no privileges.
 
 On Windows, `tests/test_win.c` runs against the installed ovpn-dco-win
-driver: it opens the adapter and loops a control packet between two owned
-sockets. It is skipped without the driver, and stops after the device checks
+driver: it opens adapters by name, busy and missing, loops a control packet
+between two owned sockets, adds and deletes peers, and checks the socket
+limits. It is skipped without the driver, and stops after the device checks
 on a driver without the multisocket ioctls.
 
 ## License

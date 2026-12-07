@@ -80,6 +80,31 @@ int main(void)
 	CHECK(h != NULL);
 	CHECK(ldco_get_fd(dco) == -1);
 	CHECK(ldco_is_userspace(dco) == 0);
+	printf("adapter: \"%s\", ifindex %u\n", ldco_get_ifname(dco),
+	       ldco_get_ifindex(dco));
+	CHECK(ldco_get_ifname(dco)[0] != '\0');
+	CHECK(ldco_get_ifindex(dco) != 0);
+
+	/* One process at a time holds an adapter */
+	CHECK(!ldco_new(ldco_get_ifname(dco), LDCO_MODE_P2P, NULL, NULL));
+	CHECK(errno == EBUSY);
+	CHECK(!ldco_new("no such adapter", LDCO_MODE_P2P, NULL, NULL));
+	CHECK(errno == ENODEV);
+	{
+		/* NULL skips the one in use: another adapter, or none free */
+		ldco_context_t *d2 = ldco_new(NULL, LDCO_MODE_P2P, NULL, NULL);
+
+		if (d2) {
+			CHECK(strcmp(ldco_get_ifname(d2), ldco_get_ifname(dco)));
+			printf("ok: second adapter \"%s\"\n",
+			       ldco_get_ifname(d2));
+			ldco_free(d2);
+		} else {
+			CHECK(errno == EBUSY);
+		}
+	}
+	printf("ok: adapters by name, busy and missing\n");
+
 	/* Nothing pending: the handle stays clear, processing is a no-op */
 	CHECK(WaitForSingleObject(h, 100) == WAIT_TIMEOUT);
 	CHECK(ldco_process_events(dco) == 0);

@@ -25,6 +25,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <stdlib.h>
 #include <string.h>
@@ -307,6 +308,16 @@ int ldco_socket_close(ldco_context_t *dco, ldco_socket_t *s)
 ldco_wait_handle_t ldco_get_wait_handle(ldco_context_t *dco)
 {
 	return ldco_get_fd(dco);
+}
+
+const char *ldco_get_ifname(ldco_context_t *dco)
+{
+	return dco ? dco->ifname : NULL;
+}
+
+unsigned int ldco_get_ifindex(ldco_context_t *dco)
+{
+	return dco ? if_nametoindex(dco->ifname) : 0;
 }
 
 int ldco_socket_family(const ldco_socket_t *s)
