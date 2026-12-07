@@ -53,8 +53,8 @@ On Windows the same meson build drives
 other dependency. It uses the driver's multisocket ioctls
 (`OVPN_IOCTL_MP_START_VPN_V3`, `OVPN_IOCTL_MP_NEW_PEER_V3`), which are not in
 a released driver yet. `src/win/ovpn-dco.h` is a copy of the driver's uapi
-header (MIT, see `src/win/COPYRIGHT.MIT`). To cross-compile from Linux with
-mingw-w64, use a meson cross file with `system = 'windows'`.
+header (MIT, see `src/win/COPYRIGHT.MIT`). Windows builds use MSVC only:
+run meson from a Developer Command Prompt, or pass `--vsenv`.
 
 ## Choosing a backend
 

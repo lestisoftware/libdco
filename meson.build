@@ -13,12 +13,17 @@ is_windows = host_machine.system() == 'windows'
 inc = include_directories('include', 'src')
 
 if is_windows
+    if cc.get_id() != 'msvc'
+        error('Windows builds use MSVC (run meson with --vsenv)')
+    endif
     # Windows: the ovpn-dco-win driver does the data plane, so there is no
     # netlink and no crypto library.  src/win/ovpn-dco.h is the driver's
     # uapi header (MIT, see src/win/COPYRIGHT.MIT).
-    sources = ['src/dco_win.c']
-    c_args  = ['-D_WIN32_WINNT=0x0A00', '-DWIN32_LEAN_AND_MEAN']
-    deps    = [cc.find_library('ws2_32')]
+    # src/win/libdco.def lists the exports: MSVC exports nothing unmarked.
+    sources  = ['src/dco_win.c']
+    c_args   = ['-D_WIN32_WINNT=0x0A00', '-DWIN32_LEAN_AND_MEAN']
+    deps     = [cc.find_library('ws2_32')]
+    lib_args = {'vs_module_defs' : 'src/win/libdco.def'}
 else
     libnl      = dependency('libnl-3.0',      required : true)
     libnl_genl = dependency('libnl-genl-3.0', required : true)
@@ -37,7 +42,8 @@ else
     endif
 
     sources = ['src/dco.c', 'src/udco.c', 'src/socket.c']
-    deps    = [libnl, libnl_genl] + crypto_deps
+    deps     = [libnl, libnl_genl] + crypto_deps
+    lib_args = {}
 endif
 
 libdco = library('dco',
@@ -47,7 +53,8 @@ libdco = library('dco',
   dependencies        : deps,
   version             : meson.project_version(),
   soversion           : '0',
-  install             : true)
+  install             : true,
+  kwargs              : lib_args)
 
 install_headers('include/libdco.h')
 

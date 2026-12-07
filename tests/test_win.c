@@ -72,7 +72,7 @@ int main(void)
 
 	dco = the_dco = ldco_new(NULL, LDCO_MODE_P2P, &cbs, NULL);
 	if (!dco) {
-		printf("SKIP: cannot open the adapter: %s\n", strerror(errno));
+		printf("SKIP: cannot open the adapter (errno %d)\n", errno);
 		return SKIP;
 	}
 
