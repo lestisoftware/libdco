@@ -172,7 +172,14 @@ typedef struct ldco_context ldco_context_t;
  * OVPN_IOCTL_MP_START_VPN_V3 and OVPN_IOCTL_MP_NEW_PEER_V3).  It always runs
  * the adapter in multi-peer mode, whatever @mode ldco_new() gets: a client
  * is a multi-peer interface with one peer, and reaches networks through it
- * with ldco_route_add().  Peers live on owned UDP sockets only
+ * with ldco_route_add().  The same routes are the driver's source check on
+ * received packets, so a client that takes traffic from anywhere needs
+ * 0.0.0.0/0 and ::/0 routed to its server.  Unlike P2P mode, MP mode does
+ * not keep the server's own address out of the tunnel: the application
+ * must add a host route to the server through the physical gateway.  The
+ * adapter shows connected from ldco_new() until ldco_free().  The driver
+ * never reuses a socket id within one ldco_new(), failed opens included,
+ * and allows OVPN_MP_MAX_SOCKETS of them.  Peers live on owned UDP sockets only
  * (ldco_new_peer_sock()); the calls that take an fd, the userspace backend
  * and its tun calls return -EOPNOTSUPP.  The driver has no separate tx/rx
  * peer-ids yet, so ldco_new_peer_sock() needs @tx_id == @rx_id == @peer_id.
