@@ -110,8 +110,25 @@ int main(void)
 	struct sockaddr_in dst = { .sin_family = AF_INET,
 				   .sin_port = htons(PORT_B) };
 	dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	CHECK(ldco_socket_send(dco, a, pkt, sizeof(pkt),
-			       (struct sockaddr *)&dst, sizeof(dst)) == 0);
+	int r = ldco_socket_send(dco, a, pkt, sizeof(pkt),
+				 (struct sockaddr *)&dst, sizeof(dst));
+	if (r) {
+		/* diagnostic: the same send to ::ffff:127.0.0.1 and to ::1 */
+		struct sockaddr_in6 m = { .sin6_family = AF_INET6,
+					  .sin6_port = htons(PORT_B) };
+		m.sin6_addr.s6_addr[10] = m.sin6_addr.s6_addr[11] = 0xff;
+		m.sin6_addr.s6_addr[12] = 127;
+		m.sin6_addr.s6_addr[15] = 1;
+		int r2 = ldco_socket_send(dco, a, pkt, sizeof(pkt),
+					  (struct sockaddr *)&m, sizeof(m));
+		memset(&m.sin6_addr, 0, sizeof(m.sin6_addr));
+		m.sin6_addr.s6_addr[15] = 1;
+		int r3 = ldco_socket_send(dco, a, pkt, sizeof(pkt),
+					  (struct sockaddr *)&m, sizeof(m));
+		fprintf(stderr, "send to 127.0.0.1: %d, ::ffff:127.0.0.1: %d, ::1: %d\n",
+			r, r2, r3);
+	}
+	CHECK(r == 0);
 
 	for (int i = 0; i < 20 && !got_count; i++) {
 		if (WaitForSingleObject(h, 100) == WAIT_OBJECT_0)
@@ -131,14 +148,19 @@ int main(void)
 	vpn4.s_addr = htonl(0x0A080002); /* 10.8.0.2 */
 	CHECK(ldco_new_peer_sock(dco, 1, 200, 100, a, NULL,
 				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
-	/* rx_id 100 is taken on the device, even on another socket */
+	/* rx_id 100 is taken on the device, even on another socket.  The
+	 * driver also keys peers by remote address alone, so the second peer
+	 * needs a remote of its own. */
+	struct sockaddr_in dst2 = dst;
+
+	dst2.sin_port = htons(PORT_B + 1);
 	vpn4.s_addr = htonl(0x0A080003);
 	CHECK(ldco_new_peer_sock(dco, 2, 201, 100, b, NULL,
-				 (struct sockaddr *)&dst, &vpn4, NULL) == -EEXIST);
+				 (struct sockaddr *)&dst2, &vpn4, NULL) == -EEXIST);
 	CHECK(ldco_new_peer_sock(dco, 2, 201, 101, b, NULL,
-				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
+				 (struct sockaddr *)&dst2, &vpn4, NULL) == 0);
 	CHECK(ldco_new_peer_sock(dco, 3, 1 << 24, 102, b, NULL,
-				 (struct sockaddr *)&dst, NULL, NULL) == -EINVAL);
+				 (struct sockaddr *)&dst2, NULL, NULL) == -EINVAL);
 	CHECK(ldco_set_peer(dco, 1, 10, 60, 0) == 0);
 	CHECK(ldco_socket_close(dco, a) == -EBUSY); /* peer 1 is on it */
 	/* A client's default routes */

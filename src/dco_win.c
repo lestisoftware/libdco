@@ -121,6 +121,8 @@ static int win_err(DWORD err)
 		return EEXIST;
 	case ERROR_TOO_MANY_NAMES: /* MP_START_VPN_V3: no socket id left */
 		return EMFILE;
+	case ERROR_INVALID_NETNAME:
+		return EADDRNOTAVAIL;
 	case ERROR_NOT_FOUND:
 		return ENOENT;
 	case ERROR_TOO_MANY_OPEN_FILES:
@@ -157,7 +159,6 @@ static int dev_call(struct ldco_context *dco, DWORD code, const void *in,
 		ret = -win_err(GetLastError());
 	else if (!GetOverlappedResult(dco->dev, &ov, &n, TRUE))
 		ret = -win_err(GetLastError());
-
 	CloseHandle(ov.hEvent);
 	if (done)
 		*done = n;
@@ -182,6 +183,39 @@ static void copy_sockaddr(void *dst, size_t dstlen, const struct sockaddr *sa)
 		len = sizeof(struct sockaddr_in6);
 	if (len && len <= dstlen)
 		memcpy(dst, sa, len);
+}
+
+/*
+ * Copy @sa into @dst in the form @s's family needs: the driver's dual-stack
+ * sockets refuse an AF_INET address (ERROR_INVALID_NETNAME), so an IPv4
+ * address becomes IPv4-mapped IPv6 on them, and an IPv4-mapped one becomes
+ * plain IPv4 on an IPv4-only socket.
+ */
+static void copy_peer_addr(const struct ldco_socket *s, void *dst,
+			   size_t dstlen, const struct sockaddr *sa)
+{
+	static const uint8_t mapped[12] = { [10] = 0xff, [11] = 0xff };
+
+	if (s->family == AF_INET6 && sa->sa_family == AF_INET) {
+		const struct sockaddr_in *in = (const struct sockaddr_in *)sa;
+		struct sockaddr_in6 m = { .sin6_family = AF_INET6,
+					  .sin6_port = in->sin_port };
+
+		memcpy(m.sin6_addr.s6_addr, mapped, sizeof(mapped));
+		memcpy(m.sin6_addr.s6_addr + 12, &in->sin_addr, 4);
+		copy_sockaddr(dst, dstlen, (struct sockaddr *)&m);
+	} else if (s->family == AF_INET && sa->sa_family == AF_INET6 &&
+		   !memcmp(((const struct sockaddr_in6 *)sa)->sin6_addr.s6_addr,
+			   mapped, sizeof(mapped))) {
+		const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)sa;
+		struct sockaddr_in v4 = { .sin_family = AF_INET,
+					  .sin_port = in6->sin6_port };
+
+		memcpy(&v4.sin_addr, in6->sin6_addr.s6_addr + 12, 4);
+		copy_sockaddr(dst, dstlen, (struct sockaddr *)&v4);
+	} else {
+		copy_sockaddr(dst, dstlen, sa);
+	}
 }
 
 static socklen_t sockaddr_len(const void *sa)
@@ -635,7 +669,7 @@ int ldco_socket_send(ldco_context_t *dco, ldco_socket_t *s, const uint8_t *pkt,
 		return -EINVAL;
 
 	memset(&w.hdr, 0, sizeof(w.hdr));
-	copy_sockaddr(&w.hdr.Remote, sizeof(w.hdr.Remote), dst);
+	copy_peer_addr(s, &w.hdr.Remote, sizeof(w.hdr.Remote), dst);
 	if (!sockaddr_len(&w.hdr.Remote))
 		return -EAFNOSUPPORT;
 	w.hdr.SocketId = (USHORT)s->id;
@@ -692,11 +726,11 @@ int ldco_new_peer_sock(ldco_context_t *dco, uint32_t peer_id, uint32_t tx_id,
 	if (!remote || tx_id > 0xFFFFFF || rx_id > 0xFFFFFF)
 		return -EINVAL;
 
-	copy_sockaddr(&np.V1.Remote, sizeof(np.V1.Remote), remote);
+	copy_peer_addr(s, &np.V1.Remote, sizeof(np.V1.Remote), remote);
 	if (!sockaddr_len(&np.V1.Remote))
 		return -EAFNOSUPPORT;
 	/* Unused by the driver, but its family must be valid */
-	np.V1.Local.Addr4.sin_family = remote->sa_family;
+	np.V1.Local.Addr4.sin_family = np.V1.Remote.Addr4.sin_family;
 	if (vpn_ipv4)
 		np.V1.VpnAddr4 = *vpn_ipv4;
 	if (vpn_ipv6)
