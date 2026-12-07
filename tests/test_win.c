@@ -161,6 +161,9 @@ int main(void)
 				 (struct sockaddr *)&dst2, &vpn4, NULL) == 0);
 	CHECK(ldco_new_peer_sock(dco, 3, 1 << 24, 102, b, NULL,
 				 (struct sockaddr *)&dst2, NULL, NULL) == -EINVAL);
+	/* Peer 1's remote, on another socket: refused as existing */
+	CHECK(ldco_new_peer_sock(dco, 3, 202, 102, b, NULL,
+				 (struct sockaddr *)&dst, NULL, NULL) == -EEXIST);
 	CHECK(ldco_set_peer(dco, 1, 10, 60, 0) == 0);
 	CHECK(ldco_socket_close(dco, a) == -EBUSY); /* peer 1 is on it */
 	/* A client's default routes */
