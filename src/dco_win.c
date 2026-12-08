@@ -545,19 +545,11 @@ static int adapter_open(struct ldco_context *dco, const char *ifname)
 /* Lifecycle                                                            */
 /* ------------------------------------------------------------------ */
 
-ldco_context_t *ldco_new(const char *ifname, ldco_mode_t mode,
-			 const struct ldco_callbacks *cbs, void *user_data)
+static struct ldco_context *ctx_alloc(const struct ldco_callbacks *cbs,
+				      void *user_data)
 {
-	struct ldco_context *dco;
-	OVPN_SET_MODE m = { .Mode = OVPN_MODE_MP };
-	int ret;
+	struct ldco_context *dco = calloc(1, sizeof(*dco));
 
-	(void)mode; /* always multi-peer, see libdco.h */
-
-	if (ifname && !*ifname)
-		ifname = NULL;
-
-	dco = calloc(1, sizeof(*dco));
 	if (!dco) {
 		errno = ENOMEM;
 		return NULL;
@@ -567,13 +559,14 @@ ldco_context_t *ldco_new(const char *ifname, ldco_mode_t mode,
 	dco->user_data = user_data;
 	for (int i = 0; i < OVPN_MP_MAX_SOCKETS; i++)
 		dco->socks[i].dco = dco;
+	return dco;
+}
 
-	ret = adapter_open(dco, ifname);
-	if (ret < 0) {
-		free(dco);
-		errno = -ret;
-		return NULL;
-	}
+/* Set up @dco, whose adapter is open (dco->dev); frees it on failure */
+static ldco_context_t *ctx_start(struct ldco_context *dco)
+{
+	OVPN_SET_MODE m = { .Mode = OVPN_MODE_MP };
+	int ret;
 
 	dco->ev = CreateEvent(NULL, TRUE, FALSE, NULL);
 	if (!dco->ev) {
@@ -598,6 +591,49 @@ err:
 	ldco_free(dco);
 	errno = -ret;
 	return NULL;
+}
+
+ldco_context_t *ldco_new(const char *ifname, ldco_mode_t mode,
+			 const struct ldco_callbacks *cbs, void *user_data)
+{
+	struct ldco_context *dco;
+	int ret;
+
+	(void)mode; /* always multi-peer, see libdco.h */
+
+	if (ifname && !*ifname)
+		ifname = NULL;
+
+	dco = ctx_alloc(cbs, user_data);
+	if (!dco)
+		return NULL;
+
+	ret = adapter_open(dco, ifname);
+	if (ret < 0) {
+		free(dco);
+		errno = -ret;
+		return NULL;
+	}
+	return ctx_start(dco);
+}
+
+ldco_context_t *ldco_new_handle(void *dev, ldco_mode_t mode,
+				const struct ldco_callbacks *cbs,
+				void *user_data)
+{
+	struct ldco_context *dco;
+
+	(void)mode;
+
+	if (!dev || dev == INVALID_HANDLE_VALUE) {
+		errno = EINVAL;
+		return NULL;
+	}
+	dco = ctx_alloc(cbs, user_data);
+	if (!dco)
+		return NULL;
+	dco->dev = dev; /* ifname stays "" and ifindex 0: see libdco.h */
+	return ctx_start(dco);
 }
 
 void ldco_free(ldco_context_t *dco)
