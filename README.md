@@ -66,9 +66,9 @@ reports which one is active.
 On Windows the backend is always ovpn-dco-win. It runs the adapter in
 multi-peer mode, so a client is a multi-peer interface with one peer that
 reaches its networks through `ldco_route_add()` (a driver iroute). Peers live
-on owned UDP sockets only. The driver refuses an rx peer-id that another peer
-on the adapter already has, so two servers that push the same peer-id cannot
-both be pulled yet. `include/libdco.h` lists what else differs.
+on owned UDP sockets only. A peer's rx peer-id and remote address belong to
+its socket, so two servers that push the same peer-id can both be pulled,
+each over a socket of its own. `include/libdco.h` lists what else differs.
 
 `ldco_new()` does not create a Windows adapter: it opens an existing ovpn-dco
 adapter, the one its `ifname` names (friendly name or GUID) or, given NULL,

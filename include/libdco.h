@@ -177,13 +177,11 @@ typedef struct ldco_context ldco_context_t;
  * 0.0.0.0/0 and ::/0 routed to its server.  Unlike P2P mode, MP mode does
  * not keep the server's own address out of the tunnel: the application
  * must add a host route to the server through the physical gateway.  The
- * adapter shows connected from ldco_new() until ldco_free().  The driver
- * never reuses a socket id within one ldco_new(), failed opens included,
- * and allows OVPN_MP_MAX_SOCKETS of them.  Peers live on owned UDP sockets only
- * (ldco_new_peer_sock()); the calls that take an fd, the userspace backend
- * and its tun calls return -EOPNOTSUPP.  The driver refuses an @rx_id that
- * another peer on the device already has, even on another socket (-EEXIST),
- * so two servers that push the same peer-id cannot both be pulled yet.
+ * adapter shows connected from ldco_new() until ldco_free().  Peers live
+ * on owned UDP sockets only (ldco_new_peer_sock()); the calls that take an
+ * fd, the userspace backend and its tun calls return -EOPNOTSUPP.  A peer's
+ * @rx_id and remote belong to its socket: peers on different sockets may
+ * share them, and on one socket a duplicate is refused (-EEXIST).
  *
  * ldco_new() does not create an adapter on Windows: it opens an existing
  * ovpn-dco adapter, each of which one process at a time can hold.
@@ -381,11 +379,10 @@ int ldco_process_events(ldco_context_t *dco);
  * Windows (ovpn-dco-win): owned UDP sockets are the only transport.  The
  * driver creates each socket and carries its control packets over the
  * device handle; there is no fd, so socket_created never fires and @bufsize
- * is ignored.  The driver cannot close a socket yet: ldco_socket_close()
- * releases the handle, but the driver socket stays bound until ldco_free()
- * and still counts against the driver's own limit (OVPN_MP_MAX_SOCKETS in
- * its uapi header, at most LDCO_MAX_SOCKETS): ldco_udp_open() fails with
- * EMFILE once that many have been opened in all.
+ * is ignored.  The driver's own limit on open sockets (OVPN_MP_MAX_SOCKETS
+ * in its uapi header) is at most LDCO_MAX_SOCKETS; ldco_udp_open() fails
+ * with EMFILE at it.  ldco_socket_close() waits for the driver to close the
+ * socket, up to 5 seconds, so its port is free when it returns.
  */
 
 /**
@@ -413,7 +410,8 @@ ldco_socket_t *ldco_udp_open(ldco_context_t *dco, uint16_t port, int bufsize);
  * ldco_free() closes the sockets that are still open, peers or not.
  *
  * @return  0; -EBUSY while the socket has peers; -EBADF if it is not open;
- *          -EINVAL if it belongs to another context
+ *          -EINVAL if it belongs to another context; on Windows, the
+ *          driver's error if it cannot close the socket (still open)
  */
 int ldco_socket_close(ldco_context_t *dco, ldco_socket_t *sock);
 

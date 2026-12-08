@@ -86,10 +86,6 @@ struct ldco_context {
 	OVPN_NOTIFY_EVENT notif;
 
 	struct ldco_socket socks[OVPN_MP_MAX_SOCKETS];
-	/* MP_START_VPN_V3 calls so far: the driver hands out
-	 * OVPN_MP_MAX_SOCKETS socket ids per device open, failed calls included
-	 */
-	unsigned int started;
 	struct peer_sock *peer_socks;
 	unsigned int n_peer_socks, cap_peer_socks;
 	bool in_events; /* inside ldco_process_events() */
@@ -753,17 +749,6 @@ static void peer_gone(struct ldco_context *dco, uint32_t peer_id)
 	}
 }
 
-/* MP_START_VPN_V3, or -EMFILE once the driver has no socket id left */
-static int start_vpn(struct ldco_context *dco, OVPN_MP_START_VPN_V3 *in,
-		     OVPN_MP_START_VPN_V3 *out)
-{
-	if (dco->started >= OVPN_MP_MAX_SOCKETS)
-		return -EMFILE;
-	dco->started++;
-	return dev_call(dco, OVPN_IOCTL_MP_START_VPN_V3, in, sizeof(*in), out,
-			sizeof(*out), NULL);
-}
-
 ldco_socket_t *ldco_udp_open(ldco_context_t *dco, uint16_t port, int bufsize)
 {
 	struct ldco_socket *s = NULL;
@@ -792,14 +777,17 @@ ldco_socket_t *ldco_udp_open(ldco_context_t *dco, uint16_t port, int bufsize)
 	in.ListenAddress.Addr6.sin6_port = htons(port); /* address :: */
 	in.IPv6Only = 0;
 	in.Proto = OVPN_PROTO_UDP;
-	ret = start_vpn(dco, &in, &out);
+	ret = dev_call(dco, OVPN_IOCTL_MP_START_VPN_V3, &in, sizeof(in), &out,
+		       sizeof(out), NULL);
 	s->family = AF_INET6;
+	/* -EMFILE (ERROR_TOO_MANY_NAMES): no socket id free, for IPv4 either */
 	if (ret < 0 && ret != -EMFILE) {
 		memset(&in.ListenAddress, 0, sizeof(in.ListenAddress));
 		in.ListenAddress.Addr4.sin_family = AF_INET;
 		in.ListenAddress.Addr4.sin_port = htons(port);
 		in.ListenAddress.Addr4.sin_addr.s_addr = htonl(INADDR_ANY);
-		ret = start_vpn(dco, &in, &out);
+		ret = dev_call(dco, OVPN_IOCTL_MP_START_VPN_V3, &in, sizeof(in),
+			       &out, sizeof(out), NULL);
 		s->family = AF_INET;
 	}
 	if (ret < 0) {
@@ -826,16 +814,22 @@ static int sock_check(const struct ldco_context *dco,
 
 int ldco_socket_close(ldco_context_t *dco, ldco_socket_t *s)
 {
+	OVPN_MP_STOP_SOCKET_V3 stop = { 0 };
 	int ret = sock_check(dco, s);
 
 	if (ret < 0)
 		return ret;
 	if (s->peers)
 		return -EBUSY;
-	/* No driver call yet: the socket stays bound until ldco_free(), and
-	 * dispatch_control() drops what still arrives on it.  Nothing else
-	 * holds the handle, so it can go now, even from control_rx.
+	stop.SocketId = s->id;
+	/* The driver waits for the socket to close (up to 5s), drops what it
+	 * queued and only then frees its id, so nothing read later carries
+	 * it.  Nothing else holds the handle: it can go now, even from
+	 * control_rx.
 	 */
+	ret = dev_ioctl(dco, OVPN_IOCTL_MP_STOP_SOCKET_V3, &stop, sizeof(stop));
+	if (ret < 0)
+		return ret;
 	s->used = false;
 	return 0;
 }

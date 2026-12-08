@@ -64,13 +64,14 @@ typedef struct _OVPN_MP_NEW_PEER {
     int PeerId;
 } OVPN_MP_NEW_PEER, * POVPN_MP_NEW_PEER;
 
-// V1.PeerId names the peer in every other ioctl and notification. RxId and TxId are
-// the peer ids on the wire, 0..0xFFFFFF; a peer added with OVPN_IOCTL_MP_NEW_PEER
-// uses its PeerId for both.
+// V1.PeerId names the peer in every other ioctl and notification and is unique on the
+// device. RxId and TxId are the peer ids on the wire, 0..0xFFFFFF, and belong to the
+// socket: peers on different sockets may share them, and V1.Remote. A peer added with
+// OVPN_IOCTL_MP_NEW_PEER uses its PeerId for both.
 typedef struct _OVPN_MP_NEW_PEER_V3 {
     OVPN_MP_NEW_PEER V1;
     int SocketId;   // from OVPN_IOCTL_MP_START_VPN_V3
-    int RxId;       // carried by the packets the peer sends us; unique on the device
+    int RxId;       // carried by the packets the peer sends us; unique on its socket
     int TxId;       // put on the packets we send it
 } OVPN_MP_NEW_PEER_V3, * POVPN_MP_NEW_PEER_V3;
 
@@ -185,6 +186,12 @@ typedef struct _OVPN_MP_START_VPN_V3 {
     int SocketId;       // out: 0..OVPN_MP_MAX_SOCKETS-1
 } OVPN_MP_START_VPN_V3, * POVPN_MP_START_VPN_V3;
 
+// Closes a socket OVPN_IOCTL_MP_START_VPN_V3 opened. Refused while a peer is on it. Once its
+// close is done, nothing it received is left to read and its id may be handed out again.
+typedef struct _OVPN_MP_STOP_SOCKET_V3 {
+    int SocketId;
+} OVPN_MP_STOP_SOCKET_V3, * POVPN_MP_STOP_SOCKET_V3;
+
 // In front of every control packet a server started with OVPN_IOCTL_MP_START_VPN_V3 reads
 // or writes, in place of the bare SOCKADDR_IN/SOCKADDR_IN6 of OVPN_IOCTL_MP_START_VPN.
 typedef struct _OVPN_MP_CONTROL_HDR_V3 {
@@ -265,3 +272,4 @@ typedef struct _OVPN_GET_PEER_STATS {
 
 #define OVPN_IOCTL_MP_START_VPN_V3 CTL_CODE(FILE_DEVICE_UNKNOWN, 20, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define OVPN_IOCTL_MP_NEW_PEER_V3  CTL_CODE(FILE_DEVICE_UNKNOWN, 21, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define OVPN_IOCTL_MP_STOP_SOCKET_V3 CTL_CODE(FILE_DEVICE_UNKNOWN, 22, METHOD_BUFFERED, FILE_ANY_ACCESS)

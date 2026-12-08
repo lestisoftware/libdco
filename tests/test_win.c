@@ -13,6 +13,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +30,8 @@ static int got_port;
 static int got_count;
 static int got_nested; /* ldco_process_events() from the callback */
 static ldco_context_t *the_dco;
+static bool close_in_cb; /* close the receiving socket from the callback */
+static int got_close;
 
 static void on_control_rx(ldco_socket_t *sock, const uint8_t *pkt, size_t len,
 			  const struct sockaddr *src, socklen_t srclen,
@@ -36,6 +39,8 @@ static void on_control_rx(ldco_socket_t *sock, const uint8_t *pkt, size_t len,
 {
 	(void)srclen, (void)user_data;
 	got_nested = ldco_process_events(the_dco);
+	if (close_in_cb)
+		got_close = ldco_socket_close(the_dco, sock);
 	got_count++;
 	got_sock = sock;
 	got_len = len < sizeof(got_pkt) ? len : sizeof(got_pkt);
@@ -173,22 +178,21 @@ int main(void)
 	vpn4.s_addr = htonl(0x0A080002); /* 10.8.0.2 */
 	CHECK(ldco_new_peer_sock(dco, 1, 200, 100, a, NULL,
 				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
-	/* rx_id 100 is taken on the device, even on another socket.  The
-	 * driver also keys peers by remote address alone, so the second peer
-	 * needs a remote of its own. */
+	/* The wire ids and the remote belong to the socket: on another one,
+	 * peer 2 may have both peer 1's rx_id and its remote. */
+	vpn4.s_addr = htonl(0x0A080003);
+	CHECK(ldco_new_peer_sock(dco, 2, 201, 100, b, NULL,
+				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
+	/* On the same socket, either is refused as existing */
 	struct sockaddr_in dst2 = dst;
 
 	dst2.sin_port = htons(PORT_B + 1);
-	vpn4.s_addr = htonl(0x0A080003);
-	CHECK(ldco_new_peer_sock(dco, 2, 201, 100, b, NULL,
-				 (struct sockaddr *)&dst2, &vpn4, NULL) == -EEXIST);
-	CHECK(ldco_new_peer_sock(dco, 2, 201, 101, b, NULL,
-				 (struct sockaddr *)&dst2, &vpn4, NULL) == 0);
-	CHECK(ldco_new_peer_sock(dco, 3, 1 << 24, 102, b, NULL,
-				 (struct sockaddr *)&dst2, NULL, NULL) == -EINVAL);
-	/* Peer 1's remote, on another socket: refused as existing */
-	CHECK(ldco_new_peer_sock(dco, 3, 202, 102, b, NULL,
+	CHECK(ldco_new_peer_sock(dco, 3, 202, 100, a, NULL,
+				 (struct sockaddr *)&dst2, NULL, NULL) == -EEXIST);
+	CHECK(ldco_new_peer_sock(dco, 3, 202, 102, a, NULL,
 				 (struct sockaddr *)&dst, NULL, NULL) == -EEXIST);
+	CHECK(ldco_new_peer_sock(dco, 3, 1 << 24, 102, a, NULL,
+				 (struct sockaddr *)&dst2, NULL, NULL) == -EINVAL);
 	CHECK(ldco_set_peer(dco, 1, 10, 60, 0) == 0);
 	CHECK(ldco_socket_close(dco, a) == -EBUSY); /* peer 1 is on it */
 	/* A client's default routes */
@@ -197,7 +201,7 @@ int main(void)
 	CHECK(ldco_del_peer(dco, 1) == 0);
 	CHECK(ldco_del_peer(dco, 2) == 0);
 	CHECK(ldco_del_peer(dco, 2) < 0);
-	printf("ok: peers with separate rx/tx ids, duplicate rx id refused\n");
+	printf("ok: peers with separate rx/tx ids, per socket\n");
 
 	/* A closed socket's packets are dropped */
 	CHECK(ldco_socket_close(dco, b) == 0);
@@ -212,15 +216,38 @@ int main(void)
 			CHECK(ldco_process_events(dco) == 0);
 	}
 	CHECK(got_count == 0);
-	printf("ok: closed socket gets nothing\n");
+	/* Closed in the driver too: its port is free again */
+	b = ldco_udp_open(dco, PORT_B, 0);
+	CHECK(b != NULL);
+	printf("ok: closed socket gets nothing, and frees its port\n");
 
-	/* The driver's socket ids run out, closed sockets included: EMFILE */
-	int more = 0;
+	/* Closed from its own control_rx */
+	close_in_cb = true;
+	got_count = 0;
+	got_close = 1;
+	CHECK(ldco_socket_send(dco, a, pkt, sizeof(pkt),
+			       (struct sockaddr *)&dst, sizeof(dst)) == 0);
+	for (int i = 0; i < 20 && !got_count; i++) {
+		if (WaitForSingleObject(h, 100) == WAIT_OBJECT_0)
+			CHECK(ldco_process_events(dco) == 0);
+	}
+	close_in_cb = false;
+	CHECK(got_count == 1 && got_sock == b && got_close == 0);
+	CHECK(ldco_socket_close(dco, b) == -EBADF);
+	printf("ok: socket closed from its own control_rx\n");
 
-	while (more < LDCO_MAX_SOCKETS && ldco_udp_open(dco, 0, 0))
-		more++;
-	CHECK(more < LDCO_MAX_SOCKETS && errno == EMFILE);
-	printf("ok: EMFILE after %d more sockets\n", more);
+	/* Up to the driver's limit, then EMFILE; a close makes room again */
+	ldco_socket_t *more[LDCO_MAX_SOCKETS];
+	int n = 0;
+
+	while (n < LDCO_MAX_SOCKETS && (more[n] = ldco_udp_open(dco, 0, 0)))
+		n++;
+	CHECK(n > 0 && n < LDCO_MAX_SOCKETS && errno == EMFILE);
+	CHECK(ldco_socket_close(dco, more[n - 1]) == 0);
+	CHECK((more[n - 1] = ldco_udp_open(dco, 0, 0)) != NULL);
+	CHECK(!ldco_udp_open(dco, 0, 0) && errno == EMFILE);
+	printf("ok: EMFILE after %d more sockets, room again after a close\n",
+	       n);
 
 	ldco_free(dco);
 	printf("PASS\n");
