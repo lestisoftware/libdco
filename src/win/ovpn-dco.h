@@ -64,9 +64,14 @@ typedef struct _OVPN_MP_NEW_PEER {
     int PeerId;
 } OVPN_MP_NEW_PEER, * POVPN_MP_NEW_PEER;
 
+// V1.PeerId names the peer in every other ioctl and notification. RxId and TxId are
+// the peer ids on the wire, 0..0xFFFFFF; a peer added with OVPN_IOCTL_MP_NEW_PEER
+// uses its PeerId for both.
 typedef struct _OVPN_MP_NEW_PEER_V3 {
     OVPN_MP_NEW_PEER V1;
     int SocketId;   // from OVPN_IOCTL_MP_START_VPN_V3
+    int RxId;       // carried by the packets the peer sends us; unique on the device
+    int TxId;       // put on the packets we send it
 } OVPN_MP_NEW_PEER_V3, * POVPN_MP_NEW_PEER_V3;
 
 typedef struct _OVPN_STATS {
@@ -168,13 +173,13 @@ typedef struct _OVPN_MP_START_VPN {
 } OVPN_MP_START_VPN, * POVPN_MP_START_VPN;
 
 // A server can have up to this many sockets, each added with OVPN_IOCTL_MP_START_VPN_V3.
-#define OVPN_MP_MAX_SOCKETS 8
+#define OVPN_MP_MAX_SOCKETS 32
 
 typedef struct _OVPN_MP_START_VPN_V3 {
     union {
         SOCKADDR_IN Addr4;
         SOCKADDR_IN6 Addr6;
-    } ListenAddress;
+    } ListenAddress;    // in: the address to bind; out: the address bound, with the port picked for 0
     int IPv6Only;
     OVPN_PROTO Proto;   // OVPN_PROTO_UDP only, for now
     int SocketId;       // out: 0..OVPN_MP_MAX_SOCKETS-1
@@ -186,6 +191,8 @@ typedef struct _OVPN_MP_CONTROL_HDR_V3 {
     SOCKADDR_INET Remote;
     USHORT SocketId;    // read: the socket it arrived on; write: the socket to send from
     USHORT Reserved;    // 0
+    SOCKADDR_INET Local; // read: the address it arrived at; write: the address to send from,
+                         // AF_UNSPEC or a wildcard for the OS's choice. Ports are not used.
 } OVPN_MP_CONTROL_HDR_V3, * POVPN_MP_CONTROL_HDR_V3;
 
 typedef enum {

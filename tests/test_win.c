@@ -124,6 +124,31 @@ int main(void)
 	CHECK(got_port == PORT_A);
 	printf("ok: control packet looped back to the second socket\n");
 
+	/* Peers: a handle with its own rx and tx ids, on each socket */
+	struct in_addr vpn4 = { 0 }, any4 = { 0 };
+	struct in6_addr any6 = { 0 };
+
+	vpn4.s_addr = htonl(0x0A080002); /* 10.8.0.2 */
+	CHECK(ldco_new_peer_sock(dco, 1, 200, 100, a, NULL,
+				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
+	/* rx_id 100 is taken on the device, even on another socket */
+	vpn4.s_addr = htonl(0x0A080003);
+	CHECK(ldco_new_peer_sock(dco, 2, 201, 100, b, NULL,
+				 (struct sockaddr *)&dst, &vpn4, NULL) == -EEXIST);
+	CHECK(ldco_new_peer_sock(dco, 2, 201, 101, b, NULL,
+				 (struct sockaddr *)&dst, &vpn4, NULL) == 0);
+	CHECK(ldco_new_peer_sock(dco, 3, 1 << 24, 102, b, NULL,
+				 (struct sockaddr *)&dst, NULL, NULL) == -EINVAL);
+	CHECK(ldco_set_peer(dco, 1, 10, 60, 0) == 0);
+	CHECK(ldco_socket_close(dco, a) == -EBUSY); /* peer 1 is on it */
+	/* A client's default routes */
+	CHECK(ldco_route_add(dco, 1, &any4, NULL, 0) == 0);
+	CHECK(ldco_route_add(dco, 1, NULL, &any6, 0) == 0);
+	CHECK(ldco_del_peer(dco, 1) == 0);
+	CHECK(ldco_del_peer(dco, 2) == 0);
+	CHECK(ldco_del_peer(dco, 2) < 0);
+	printf("ok: peers with separate rx/tx ids, duplicate rx id refused\n");
+
 	/* A closed socket's packets are dropped */
 	CHECK(ldco_socket_close(dco, b) == 0);
 	CHECK(ldco_socket_close(dco, b) == -EBADF);

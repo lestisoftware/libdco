@@ -181,9 +181,10 @@ typedef struct ldco_context ldco_context_t;
  * never reuses a socket id within one ldco_new(), failed opens included,
  * and allows OVPN_MP_MAX_SOCKETS of them.  Peers live on owned UDP sockets only
  * (ldco_new_peer_sock()); the calls that take an fd, the userspace backend
- * and its tun calls return -EOPNOTSUPP.  The driver has no separate tx/rx
- * peer-ids yet, so ldco_new_peer_sock() needs @tx_id == @rx_id == @peer_id.
- * @ifname is not used yet: the default ovpn-dco adapter is opened.
+ * and its tun calls return -EOPNOTSUPP.  The driver refuses an @rx_id that
+ * another peer on the device already has, even on another socket (-EEXIST),
+ * so two servers that push the same peer-id cannot both be pulled yet.  @ifname
+ * is not used yet: the default ovpn-dco adapter is opened.
  */
 
 /*

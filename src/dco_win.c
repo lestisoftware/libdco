@@ -689,11 +689,8 @@ int ldco_new_peer_sock(ldco_context_t *dco, uint32_t peer_id, uint32_t tx_id,
 
 	if (ret < 0)
 		return ret;
-	if (!remote)
+	if (!remote || tx_id > 0xFFFFFF || rx_id > 0xFFFFFF)
 		return -EINVAL;
-	/* No separate tx/rx peer-ids in the driver yet */
-	if (tx_id != peer_id || rx_id != peer_id)
-		return -EOPNOTSUPP;
 
 	copy_sockaddr(&np.V1.Remote, sizeof(np.V1.Remote), remote);
 	if (!sockaddr_len(&np.V1.Remote))
@@ -704,8 +701,10 @@ int ldco_new_peer_sock(ldco_context_t *dco, uint32_t peer_id, uint32_t tx_id,
 		np.V1.VpnAddr4 = *vpn_ipv4;
 	if (vpn_ipv6)
 		np.V1.VpnAddr6 = *vpn_ipv6;
-	np.V1.PeerId = (int)peer_id;
+	np.V1.PeerId = (int)peer_id; /* the handle */
 	np.SocketId = s->id;
+	np.RxId = (int)rx_id;
+	np.TxId = (int)tx_id;
 
 	ret = dev_ioctl(dco, OVPN_IOCTL_MP_NEW_PEER_V3, &np, sizeof(np));
 	if (ret < 0)
